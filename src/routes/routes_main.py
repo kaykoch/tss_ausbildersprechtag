@@ -30,7 +30,7 @@ from src.services.buchung_service import (
     init_buchung_form,
     slot_is_used,
 )
-from src.services.lehrkraft_service import get_lehrkraft_by_id_or_none, get_lehrkraft_liste
+from src.services.lehrkraft_service import get_lehrkraft_by_id, get_lehrkraft_liste
 from src.services.mail_service import send_mail_to_bucher, send_mail_to_lehrkraft
 from src.utils.helpers import copy_model_attributes, flash_form_errors
 
@@ -70,7 +70,9 @@ def index() -> ResponseReturnValue:
         flash(message, category)
 
     # 2.) erstellt das Auswahlfeld der Lehrkräfte
-    lehrkraft_liste = get_lehrkraft_liste()
+    message, category, lehrkraft_liste = get_lehrkraft_liste()
+    if category != "success":
+        flash(message, category)
     selected_lehrkraft_id = request.form.get("lehrkraft_id", type=int)
     form = init_buchung_form(lehrkraft_liste, selected_lehrkraft_id)
 
@@ -78,9 +80,9 @@ def index() -> ResponseReturnValue:
         lehrkraft_id = form.lehrkraft_id.data
         uhrzeit_id = form.uhrzeit_id.data
 
-        lehrkraft = get_lehrkraft_by_id_or_none(lehrkraft_id)
-        if not lehrkraft:
-            flash("Es gibt keine Lehrkraft mit dieser ID.", "danger")
+        message, category, lehrkraft = get_lehrkraft_by_id(lehrkraft_id)
+        if category != "success":
+            flash(message, category)
             return redirect(url_for("main.index"))
 
         # 3.) Überprüft, ob der slot wirklich frei ist

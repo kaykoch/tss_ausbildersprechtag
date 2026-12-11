@@ -210,10 +210,10 @@ class Buchung(db.Model):
 
     @property
     def full_name(self) -> str:
-        """Gibt den vollständigen Namen des Lehrkrafts zurück.
+        """Gibt den vollständigen Namen des Betriebes zurück, der gebucht hat.
 
         Returns:
-            Formatierter Name (z.B. "Lennon, John").
+            Formatierter Name (z.B. "Apple Ltd. (george@beatles.com)").
         """
         return f"{self.betrieb_name}, {self.betrieb_mail}"
 

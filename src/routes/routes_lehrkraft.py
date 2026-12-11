@@ -6,7 +6,9 @@ import logging
 
 from flask import (
     Blueprint,
+    abort,
     flash,
+    make_response,
     redirect,
     render_template,
     request,
@@ -16,11 +18,10 @@ from flask import (
 from flask.typing import ResponseReturnValue
 
 from src.forms import BuchungDeleteForm, BuchungShowForm, LehrkraftForm
-from src.models import Lehrkraft
 from src.services.buchung_service import delete_buchung, get_buchung_by_token_or_abort
 from src.services.lehrkraft_service import (
     create_lehrkraft,
-    get_lehrkraft_by_token_or_abort,
+    get_lehrkraft_by_token,
     update_lehrkraft,
 )
 from src.services.mail_service import send_anmeldung_mail_to_lehrkraft
@@ -64,9 +65,8 @@ def route_lehrkraft() -> ResponseReturnValue:
         Die Route prüft nur die Kategorie und rendert entsprechend.
     """
     lehrkraft_token: str | None = request.values.get("token")
-    lehrkraft = get_lehrkraft_by_token_or_abort(lehrkraft_token)
-
-    if lehrkraft is None:
+    message, category, lehrkraft = get_lehrkraft_by_token(lehrkraft_token)
+    if category != "success":
         return redirect(url_for("lehrkraft.route_lehrkraft_neu"))
 
     return render_template(
@@ -86,7 +86,8 @@ def route_lehrkraft_bearbeiten() -> ResponseReturnValue:
         Die Route prüft nur die Kategorie und rendert entsprechend.
     """
     lehrkraft_token: str | None = request.values.get("token")
-    lehrkraft: Lehrkraft | None = get_lehrkraft_by_token_or_abort(lehrkraft_token) if lehrkraft_token else None
+    message, category, lehrkraft = get_lehrkraft_by_token(lehrkraft_token)
+
     form = LehrkraftForm(obj=lehrkraft)
 
     if form.validate_on_submit():
@@ -153,7 +154,9 @@ def route_buchungen_anzeigen() -> ResponseReturnValue:
         Die Route prüft nur die Kategorie und rendert entsprechend.
     """
     lehrkraft_token: str | None = request.values.get("token")
-    lehrkraft = get_lehrkraft_by_token_or_abort(lehrkraft_token, to_abort=True)
+    message, category, lehrkraft = get_lehrkraft_by_token(lehrkraft_token)
+    if category != "success":
+        abort(make_response("message", 400))
 
     form = BuchungShowForm()
     if form.validate_on_submit():

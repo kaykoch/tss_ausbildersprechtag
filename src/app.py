@@ -16,7 +16,7 @@ from src.extensions import state
 from src.models import Lehrkraft
 from src.routes import register_routes
 from src.services.config_service import load_defaults
-from src.utils.logging import setup_logging
+from src.utils.logging import load_logging_level, setup_logging
 
 
 logger = logging.getLogger(__name__)
@@ -132,10 +132,13 @@ def _bootstrap(app: Flask) -> None:
         # 3. Konfigwerte aus DB laden (Mail, Admin, Passwort, etc.)
         load_defaults()
 
-        # 4. Mail initialisieren
+        # 4. Logging-Level aus DB laden
+        load_logging_level()
+
+        # 5. Mail initialisieren
         state.mail.init_app(app)
 
-        # 5. Limiter an App binden
+        # 6. Limiter an App binden
         state.limiter.init_app(app)
 
     except Exception as e:

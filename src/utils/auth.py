@@ -12,7 +12,7 @@ from werkzeug.security import check_password_hash
 
 from src.extensions import state
 from src.services.lehrkraft_service import (
-    get_lehrkraft_by_token_or_abort,
+    get_lehrkraft_by_token,
 )
 from src.utils.roles import UserRole
 
@@ -98,7 +98,7 @@ def requires_auth(
                 token = request.args.get("token")
 
                 if token:
-                    lehrkraft = get_lehrkraft_by_token_or_abort(token)
+                    message, category, lehrkraft = get_lehrkraft_by_token(token)
                     if lehrkraft is not None:
                         logger.info("Token-Bypass akzeptiert für: %s", token[:8] + "...")
                         return f(*args, **kwargs)

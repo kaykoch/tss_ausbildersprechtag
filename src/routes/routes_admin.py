@@ -17,10 +17,14 @@ from flask.typing import ResponseReturnValue
 
 from src.forms import ConfigForm, LehrkraftDeleteForm, LehrkraftShowForm
 from src.services.config_service import apply_config_form, load_config, load_defaults
-from src.services.lehrkraft_service import delete_lehrkraft, get_lehrkraft_by_token_or_abort, get_lehrkraft_liste
+from src.services.lehrkraft_service import (
+    delete_lehrkraft,
+    get_lehrkraft_by_token,
+    get_lehrkraft_liste,
+)
 from src.services.mail_service import send_anmeldung_mail_to_lehrkraft
 from src.utils.auth import requires_auth
-from src.utils.helpers import commit_config, flash_form_errors
+from src.utils.helpers import flash_form_errors
 from src.utils.logging import apply_logging_level_change
 from src.utils.roles import _ALLOWED_ROLES_ADMIN
 
@@ -84,22 +88,21 @@ def route_config() -> ResponseReturnValue:
     if form.validate_on_submit():
         # 1. Formularwerte in das Objekt übernehmen (Rollback erfolgt im Service bei Fehlern)
         message, category, _ = apply_config_form(form, cfg)
+        flash(message, category)
 
         if category == "success":
-            # 2. Speichern (Rollback erfolgt im Helper bei Fehlern)
-            message, category, _ = commit_config()
+            # 2. Logging-Level sofort anwenden
+            log_message, log_category = apply_logging_level_change(form)
+            if log_category != "success":
+                flash(log_message, log_category)
 
-            # 3. Logging-Level sofort anwenden
-            if category == "success":
-                apply_logging_level_change(form)
-
-            # 4. App-Config neu laden. Fehler melden, ohne die Erfolgsmeldung zu überschreiben.
+            # 3. App-Config neu laden. App-Config neu laden. Nur Fehler anzeigen.
             defaults_message, defaults_category, _ = load_defaults()
             if defaults_category != "success":
                 flash(defaults_message, defaults_category)
-
-        flash(message, category)
-
+    elif form.is_submitted():
+        flash_form_errors(form)
+        
     return render_template(
         _TEMPLATE_CONFIG,
         title=_TITLE_CONFIG,
@@ -140,7 +143,9 @@ def route_lehrkraft_loeschen(token: str) -> ResponseReturnValue:
         Fehlerbehandlung erfolgt in den Services (create_buchung, send_mail_to_bucher).
         Die Route prüft nur die Kategorie und rendert entsprechend.
     """
-    lehrkraft = get_lehrkraft_by_token_or_abort(token, to_abort=True)
+    message, category, lehrkraft = get_lehrkraft_by_token(token)
+    if category != "success":
+        abort(make_response("message", 400))
 
     form = LehrkraftDeleteForm()
     # Token in die Form eintragen
@@ -175,9 +180,9 @@ def _handle_lehrkraft_action(form: LehrkraftShowForm) -> ResponseReturnValue | N
     Returns:
         ResponseReturnValue | None: Redirect bei update/show, None bei send/delete.
     """
-    lehrkraft = get_lehrkraft_by_token_or_abort(form.token.data)
-
-    print(lehrkraft)
+    message, category, lehrkraft = get_lehrkraft_by_token(form.token.data)
+    if category != "success":
+        abort(make_response("message", 400))
 
     match form.action.data:
         case "update":
@@ -197,7 +202,9 @@ def _handle_lehrkraft_action(form: LehrkraftShowForm) -> ResponseReturnValue | N
 
 def _render_lehrkraft_liste(form: LehrkraftShowForm) -> ResponseReturnValue:
     """Lädt alle Lehrkraft aus der DB und rendert die Übersichtsseite."""
-    lehrkraft_liste = get_lehrkraft_liste()
+    message, category, lehrkraft_liste = get_lehrkraft_liste()
+    if category != "success":
+        flash(message, category)
 
     return render_template(
         _TEMPLATE_BERATER,

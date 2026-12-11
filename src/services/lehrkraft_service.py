@@ -10,7 +10,6 @@ from typing import Literal
 from flask import abort, make_response
 from markupsafe import Markup
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from werkzeug.exceptions import HTTPException
 
 from src.extensions import state
 from src.forms import LehrkraftForm
@@ -36,9 +35,9 @@ def delete_lehrkraft(lehrkraft_token: str) -> tuple[Markup, Literal["success", "
     Note:
         Löscht auch alle verbundenen Buchungen (Cascade-Delete).
     """
-    lehrkraft = get_lehrkraft_by_token_or_abort(lehrkraft_token)
-    if not lehrkraft:
-        return ("Lehrkraft existiert nicht.", "danger")
+    message, category, lehrkraft = get_lehrkraft_by_token(lehrkraft_token)
+    if category != "success":
+        abort(make_response("message", 400))
 
     name = f"{lehrkraft.lehrkraft_vorname} {lehrkraft.lehrkraft_nachname}"
     try:
@@ -54,95 +53,96 @@ def delete_lehrkraft(lehrkraft_token: str) -> tuple[Markup, Literal["success", "
         return (f"Lehrkraft: {name} wurde erfolgreich gelöscht.", "success")
 
 
-def get_lehrkraft_by_token_or_abort(lehrkraft_token: str | None, to_abort: bool = False) -> Lehrkraft | None:
-    """Lädt einen Lehrkraft anhand seines Tokens oder bricht mit HTTP-Fehler ab.
+def get_lehrkraft_by_token(
+    lehrkraft_token: str | None,
+) -> tuple[str, Literal["success", "warning", "danger"], Lehrkraft | None]:
+    """Lädt eine Lehrkraft anhand ihres Tokens.
 
     Args:
-        lehrkraft_token/str): Token des gesuchten Lehrkrafts.
-        abort (bool): Flag ob bei fehler abgebrochen  wird, default = False
+        lehrkraft_token: Token der gesuchten Lehrkraft oder None.
 
     Returns:
-        Lehrkraft-Objekt zum Token.
-
+        Tuple (message, category, Lehrkraft oder None).
+        - "success": Lehrkraft gefunden
+        - "warning": Keine Lehrkraft mit diesem Token gefunden
+        - "danger": Kein Token angegeben oder Fehler beim Laden
 
     Raises:
-        HTTPException (400): Wenn kein Token angegeben oder kein Lehrkraft gefunden.
-        HTTPException (500): Bei einem Datenbankfehler.
+        Keine. Fehler werden geloggt und als Tuple zurückgegeben.
     """
-    if lehrkraft_token is None and to_abort:
-        abort(make_response("bad request! (Kein Token angegeben)", 400))
+    # Validierung vor dem try-Block. "not" fängt auch leere Strings ab.
+    if not lehrkraft_token:
+        logger.warning("Kein Lehrkraft-Token übergeben.")
+        return ("Ungültige Anfrage: Kein Lehrkraft-Token angegeben.", "danger", None)
+
+    stmt = state.db.select(Lehrkraft).where(Lehrkraft.lehrkraft_token == lehrkraft_token)
 
     try:
-        stmt = state.db.select(Lehrkraft).where(Lehrkraft.lehrkraft_token == lehrkraft_token)
         lehrkraft = state.db.session.execute(stmt).scalar_one_or_none()
-
-        if lehrkraft is None and to_abort:
-            logger.warning("Kein Lehrkraft mit Token '%s' gefunden.", lehrkraft_token)
-            abort(make_response("bad request! (Der angegebene Token ist ungültig oder abgelaufen)", 400))
 
     except SQLAlchemyError as e:
-        logger.error("Fehler beim Laden der Lehrkraft mit Token '%s': %s", lehrkraft_token, e)
-        abort(make_response("bad request! (Datenbankfehler)", 500))
-    except HTTPException:
-        raise
+        state.db.session.rollback()
+        logger.error("DB-Fehler beim Laden der Lehrkraft über Token: %s", e)
+        return ("Fehler beim Laden der Lehrkraft.", "danger", None)
+
     except Exception as e:
-        logger.error("Fehler beim Laden der Lehrkraft mit Token '%s': %s", lehrkraft_token, e)
-        abort(make_response("bad request! (Fehler beim Laden der Lehrkraft)", 500))
+        state.db.session.rollback()
+        logger.exception("Unerwarteter Fehler beim Laden der Lehrkraft über Token: %s", e)
+        return ("Unerwarteter Fehler beim Laden der Lehrkraft.", "danger", None)
 
     else:
-        return lehrkraft
+        if lehrkraft is None:
+            logger.warning("Keine Lehrkraft mit dem übergebenen Token gefunden.")
+            return ("Die Lehrkraft wurde nicht gefunden.", "warning", None)
+
+        logger.info("Lehrkraft %s über Token geladen.", lehrkraft.lehrkraft_id)
+        return ("", "success", lehrkraft)
 
 
-def get_lehrkraft_by_id_or_none(lehrkraft_id: int) -> Lehrkraft | None:
-    """Lädt einen Lehrkraft anhand seiner ID.
+def get_lehrkraft_by_id(
+    lehrkraft_id: int | None,
+) -> tuple[str, Literal["success", "warning", "danger"], Lehrkraft | None]:
+    """Lädt eine Lehrkraft anhand ihrer ID.
 
     Args:
-        lehrkraft_id: ID des gesuchten Lehrkrafts.
+        lehrkraft_id: ID der gesuchten Lehrkraft.
 
     Returns:
-        Lehrkraft-Objekt zur ID oder None, wenn nicht gefunden.
+        Tuple (message, category, Lehrkraft oder None).
+        - "success": Lehrkraft erfolgreich geladen
+        - "warning": Keine Lehrkraft mit dieser ID gefunden
+        - "danger": Ungültige Eingabe oder Fehler beim Laden
 
     Raises:
-        Exception: Bei Datenbankfehlern.
+        Keine. Fehler werden geloggt und als Tuple zurückgegeben.
     """
-    if not lehrkraft_id:
-        return None
+    # Validierung vor dem try-Block
+    if lehrkraft_id is None:
+        logger.error("Keine Lehrkraft-ID übergeben.")
+        return ("Ungültige Anfrage: Keine Lehrkraft-ID angegeben.", "danger", None)
+
+    stmt = state.db.select(Lehrkraft).where(Lehrkraft.lehrkraft_id == lehrkraft_id)
 
     try:
-        stmt = state.db.select(Lehrkraft).where(Lehrkraft.lehrkraft_id == lehrkraft_id)
         lehrkraft = state.db.session.execute(stmt).scalar_one_or_none()
 
+    except SQLAlchemyError as e:
+        state.db.session.rollback()
+        logger.error("DB-Fehler beim Laden der Lehrkraft mit ID '%s': %s", lehrkraft_id, e)
+        return ("Fehler beim Laden der Lehrkraft.", "danger", None)
+
+    except Exception as e:
+        state.db.session.rollback()
+        logger.exception("Unerwarteter Fehler beim Laden der Lehrkraft mit ID '%s': %s", lehrkraft_id, e)
+        return ("Unerwarteter Fehler beim Laden der Lehrkraft.", "danger", None)
+
+    else:
         if lehrkraft is None:
-            logger.warning("Kein Lehrkraft mit ID '%s' gefunden.", lehrkraft_id)
+            logger.warning("Keine Lehrkraft mit ID '%s' gefunden.", lehrkraft_id)
+            return ("Die Lehrkraft wurde nicht gefunden.", "warning", None)
 
-        return lehrkraft
-
-    except Exception as e:
-        logger.error("Fehler beim Laden des Lehrkrafts mit ID '%s': %s", lehrkraft_id, e)
-        raise
-
-
-def get_lehrkraft_by_mail(lehrkraft_mail: str) -> Lehrkraft | None:
-    """Lädt einen Lehrkraft anhand seiner E-Mail-Adresse.
-
-    Args:
-        lehrkraft_mail: E-Mail-Adresse des Lehrkrafts.
-
-    Returns:
-        Lehrkraft-Objekt oder None, wenn nicht gefunden.
-
-    Raises:
-        Exception: Bei Datenbankfehlern.
-    """
-    if not lehrkraft_mail:
-        return None
-
-    try:
-        stmt = state.db.select(Lehrkraft).where(Lehrkraft.lehrkraft_mail == lehrkraft_mail)
-        return state.db.session.execute(stmt).scalar_one_or_none()
-    except Exception as e:
-        logger.error("Fehler beim Laden des Lehrkrafts mit Mail '%s': %s", lehrkraft_mail, e)
-        raise
+        logger.info("Lehrkraft %s geladen.", lehrkraft_id)
+        return ("", "success", lehrkraft)
 
 
 def create_lehrkraft(form: LehrkraftForm) -> tuple[Markup, Literal["success", "danger"], Lehrkraft]:
@@ -211,23 +211,41 @@ def update_lehrkraft(form: LehrkraftForm, lehrkraft: Lehrkraft) -> tuple[Markup,
         return (f"Lehrkraft: {lehrkraft.full_name} wurde erfolgreich aktualisiert", "success")
 
 
-def get_lehrkraft_liste() -> list[Lehrkraft]:
-    """Lädt alle Lehrkraft aus der DB, sortiert nach Name.
+def get_lehrkraft_liste() -> tuple[str, Literal["success", "warning", "danger"], list[Lehrkraft]]:
+    """Lädt alle Lehrkräfte aus der DB, sortiert nach Nachname und Vorname.
 
     Returns:
-        list[lekrkraft]: List mit allen Lehrkräfte
+        Tuple (message, category, list[Lehrkraft]).
+        - "success": Lehrkräfte erfolgreich geladen
+        - "warning": Keine Lehrkräfte in der Datenbank vorhanden
+        - "danger": Fehler beim Laden, Liste ist leer
+
+    Raises:
+        Keine. Fehler werden geloggt und als Tuple zurückgegeben.
     """
+    # Statement vor dem try-Block aufbauen, nur die Ausführung kann fehlschlagen
+    stmt = state.db.select(Lehrkraft).order_by(
+        Lehrkraft.lehrkraft_nachname,
+        Lehrkraft.lehrkraft_vorname,
+    )
+
     try:
-        stmt = state.db.select(Lehrkraft).order_by(
-            Lehrkraft.lehrkraft_nachname,
-            Lehrkraft.lehrkraft_vorname,
-        )
         liste_lehrkraft = state.db.session.execute(stmt).scalars().all()
 
     except SQLAlchemyError as e:
         state.db.session.rollback()
-        logger.error("Fehler beim Laden der Liste mit Lehrkräften: %s", e)
-        return []
+        logger.error("DB-Fehler beim Laden der Lehrkräfteliste: %s", e)
+        return ("Fehler beim Laden der Lehrkräfte.", "danger", [])
+
+    except Exception as e:
+        state.db.session.rollback()
+        logger.exception("Unerwarteter Fehler beim Laden der Lehrkräfteliste: %s", e)
+        return ("Unerwarteter Fehler beim Laden der Lehrkräfte.", "danger", [])
 
     else:
-        return liste_lehrkraft
+        if not liste_lehrkraft:
+            logger.warning("Keine Lehrkräfte in der Datenbank gefunden.")
+            return ("Keine Lehrkräfte vorhanden.", "warning", [])
+
+        logger.info("%d Lehrkräfte geladen.", len(liste_lehrkraft))
+        return ("", "success", liste_lehrkraft)

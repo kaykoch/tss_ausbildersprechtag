@@ -160,6 +160,7 @@ def _send_mail(msg: Message) -> bool:
             # Mail wird versendet
             state.mail.send(msg)
             logger.debug("Mail gesendet an: %s", msg.recipients)
+            return True
 
     except SMTPAuthenticationError:
         logger.error("Mail-Fehler: Authentifizierung am SMTP-Server fehlgeschlagen.")

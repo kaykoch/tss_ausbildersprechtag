@@ -7,8 +7,7 @@ from __future__ import annotations
 import logging
 
 from cryptography.fernet import Fernet, InvalidToken
-
-from src.extensions import state
+from flask import current_app
 
 
 logger = logging.getLogger(__name__)
@@ -24,18 +23,16 @@ def _get_fernet() -> Fernet | None:
         RuntimeError: Bei ungültigem Key.
     """
 
-    app = getattr(state, "app", None)
-    if app is None:
+    if current_app is None:
         logger.warning("App-Kontext nicht gesetzt: kann Mail-Passwort nicht ver-/entschlüsseln.")
         return None
 
-    secret_key = app.config.get("ENCRYPTION_KEY")
+    secret_key = current_app.config.get("ENCRYPTION_KEY")
     if not secret_key:
         logger.warning("ENCRYPTION_KEY nicht gesetzt: kann Mail-Passwort nicht ver-/entschlüsseln.")
         return None
 
     key_bytes = secret_key if isinstance(secret_key, (bytes, bytearray)) else str(secret_key).encode()
-
     try:
         return Fernet(key_bytes)
     except Exception as exc:
@@ -93,6 +90,7 @@ def get_encrypted_mail_password(plain_password: str) -> str | None:
         return None
 
     f = _get_fernet()
+
     if f is None:
         return None
 

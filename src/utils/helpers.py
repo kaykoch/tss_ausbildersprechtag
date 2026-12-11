@@ -5,42 +5,14 @@
 from __future__ import annotations
 
 import logging
-from typing import Literal
 
 from flask import flash
 from flask_wtf import FlaskForm
 from markupsafe import Markup
 from sqlalchemy import inspect
-from sqlalchemy.exc import SQLAlchemyError
-
-from src.extensions import state
 
 
 logger = logging.getLogger(__name__)
-
-
-def commit_config() -> tuple[str, Literal["success", "danger"], None]:
-    """Speichert die offenen Änderungen der Session in der Datenbank.
-
-    Returns:
-        Tuple (message, category, None).
-        - "success": Änderungen erfolgreich gespeichert
-        - "danger": Fehler beim Speichern, Änderungen wurden verworfen
-
-    Raises:
-        Keine. Fehler werden geloggt und als Tuple zurückgegeben.
-    """
-    try:
-        state.db.session.commit()
-
-    except SQLAlchemyError as e:
-        state.db.session.rollback()
-        logger.error("DB-Fehler beim Speichern der Konfiguration: %s", e)
-        return ("Fehler beim Speichern der Konfiguration.", "danger", None)
-
-    else:
-        logger.info("Konfiguration in der Datenbank gespeichert.")
-        return ("Konfiguration erfolgreich gespeichert.", "success", None)
 
 
 def copy_model_attributes(obj: object | None) -> dict:

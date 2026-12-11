@@ -3,28 +3,51 @@ from typing import Literal
 
 from src.extensions import state
 from src.forms import ConfigForm
-from src.models import ConfigSetting
+
+# Import an deinen Modulpfad anpassen
+from src.services.config_service import load_config
 
 
 logger = logging.getLogger(__name__)
 
+_LOG_FORMAT = "%(asctime)s - [%(module)s.py -> %(funcName)s():%(lineno)d] - %(levelname)s - %(message)s"
 
-def setup_logging() -> None:
-    """Konfiguriert das Logging für die Applikation."""
-    logging.basicConfig(
-        filename=state.logfile,
-        format="%(asctime)s - [%(module)s.py -> %(funcName)s():%(lineno)d] - %(levelname)s - %(message)s",
-        encoding="utf-8",
-        level=logging.WARNING,
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+_LOG_LEVELS: dict[str, int] = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "WARNING": logging.WARNING,
+    "ERROR": logging.ERROR,
+    "CRITICAL": logging.CRITICAL,
+}
 
-    # Werkzeug-Logger (Flask-Server) auf ERROR setzen
+
+def _quiet_external_loggers() -> None:
+    """Setzt die Level der Flask- und Werkzeug-Logger auf einen ruhigen Wert.
+
+    Returns:
+        None
+    """
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     logging.getLogger("flask").setLevel(logging.WARNING)
 
 
-def _set_logging_level(level_name: str) -> tuple[str, Literal["success", "warning", "danger"]]:
+def setup_logging() -> None:
+    """Konfiguriert das Logging für die Applikation beim Start.
+
+    Returns:
+        None
+    """
+    logging.basicConfig(
+        filename=state.logfile,
+        format=_LOG_FORMAT,
+        encoding="utf-8",
+        level=logging.WARNING,
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    _quiet_external_loggers()
+
+
+def _set_logging_level(level_name: str) -> tuple[str, Literal["success", "danger"]]:
     """Ändert das Logging-Level zur Laufzeit.
 
     Args:
@@ -33,62 +56,77 @@ def _set_logging_level(level_name: str) -> tuple[str, Literal["success", "warnin
     Returns:
         Tuple (message, category).
         - "success": Level geändert
-        - "danger": Ungültiges Level
-    """
-    valid_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+        - "danger": Ungültiges Level oder Fehler beim Ändern
 
-    if level_name.upper() not in valid_levels:
+    Raises:
+        Keine. Fehler werden geloggt und als Tuple zurückgegeben.
+    """
+    level_upper = level_name.upper()
+    level = _LOG_LEVELS.get(level_upper)
+
+    if level is None:
+        logger.warning("Ungültiges Log-Level angegeben: %s", level_name)
         return (f"Ungültiges Log-Level: {level_name}", "danger")
 
     try:
-        level = getattr(logging, level_name.upper())
-
-        # Root-Logger
         logging.getLogger().setLevel(level)
 
-        # Alle bestehenden Logger
-        for logger_name in logging.Logger.manager.loggerDict:
+        # list() verhindert Fehler, falls während der Schleife neue Logger entstehen
+        for logger_name in list(logging.root.manager.loggerDict):
             logging.getLogger(logger_name).setLevel(level)
 
-        # ✅ Werkzeug-Logger immer auf ERROR halten (nicht beeinflussen)
-        logging.getLogger("werkzeug").setLevel(logging.ERROR)
-        logging.getLogger("flask").setLevel(logging.WARNING)
-
-        logger = logging.getLogger(__name__)
-        logger.warning("Logging-Level geändert auf: %s", level_name.upper())
-
-        return (f"Logging-Level auf {level_name.upper()} gesetzt.", "success")
+        _quiet_external_loggers()
 
     except Exception as e:
         logger.exception("Fehler beim Ändern des Logging-Levels: %s", e)
         return ("Fehler beim Ändern des Logging-Levels.", "danger")
 
-
-def load_logging_level() -> None:
-    """Lädt das Logging-Level aus der DB und setzt es."""
-    try:
-        stmt = state.db.select(ConfigSetting)
-        config = state.db.session.execute(stmt).scalars().first()
-
-        if config and config.log_level:
-            _set_logging_level(config.log_level)
-
-    except Exception as e:
-        logger.warning("Fehler beim Laden des Logging-Levels: %s", e)
+    else:
+        logger.info("Logging-Level geändert auf: %s", level_upper)
+        return (f"Logging-Level auf {level_upper} gesetzt.", "success")
 
 
-def apply_logging_level_change(form: ConfigForm) -> None:
-    """Wendet Logging-Level-Änderungen sofort an.
+def load_logging_level() -> tuple[str, Literal["success", "warning", "danger"]]:
+    """Lädt das Logging-Level aus der DB und setzt es.
+
+    Returns:
+        Tuple (message, category).
+        - "success": Level aus der Konfiguration gesetzt
+        - "warning": Keine Konfiguration oder kein Log-Level hinterlegt
+        - "danger": Fehler beim Laden oder Setzen des Levels
+
+    Raises:
+        Keine. Fehler werden geloggt und als Tuple zurückgegeben.
+    """
+    message, category, config = load_config()
+    if category != "success":
+        return (message, category)
+
+    if not config.log_level:
+        logger.warning("Kein Log-Level in der Konfiguration hinterlegt.")
+        return ("Kein Log-Level hinterlegt.", "warning")
+
+    return _set_logging_level(config.log_level)
+
+
+def apply_logging_level_change(form: ConfigForm) -> tuple[str, Literal["success", "warning", "danger"]]:
+    """Wendet das im Formular gewählte Logging-Level sofort an.
 
     Args:
         form: ConfigForm mit log_level-Feld.
+
+    Returns:
+        Tuple (message, category).
+        - "success": Level geändert
+        - "warning": Kein Level im Formular gewählt
+        - "danger": Ungültiges Level oder Fehler beim Ändern
+
+    Raises:
+        Keine. Fehler werden geloggt und als Tuple zurückgegeben.
     """
-    if not form.log_level.data:
-        return
+    level_name = form.log_level.data
+    if not level_name:
+        logger.warning("Kein Log-Level im Formular gewählt, keine Änderung.")
+        return ("Kein Log-Level ausgewählt.", "warning")
 
-    message, category = _set_logging_level(form.log_level.data)
-
-    if category == "success":
-        logger.info("Logging-Level geändert auf: %s", form.log_level.data)
-    else:
-        logger.warning("Fehler beim Ändern des Logging-Levels: %s", message)
+    return _set_logging_level(level_name)

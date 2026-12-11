@@ -19,7 +19,8 @@ lehrkraftlogin = "tssbit"
 
 [app]
 titel = "Ausbilder / Elternsprechtag: "
-testmodus     = 1
+# Mails werden geprinted, nicht gesendet (testmodus=1)
+testmodus     = 0
 
 [login]
 # Erlaubte Login-Typen für die Anwendung

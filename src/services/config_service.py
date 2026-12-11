@@ -7,9 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
-from flask import (
-    current_app,
-)
+from flask import current_app
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.inspection import inspect
 from werkzeug.security import generate_password_hash
@@ -132,42 +130,43 @@ def load_config() -> tuple[str, Literal["success", "warning", "danger"], ConfigS
 def apply_config_form(
     form: ConfigForm, cfg: ConfigSetting
 ) -> tuple[str, Literal["success", "danger"], ConfigSetting | None]:
-    """Überträgt Formularwerte in das ConfigSetting-Objekt, ohne zu committen.
-
-    Der Commit erfolgt im Aufrufer (Route). Bei Fehlern werden die Änderungen
-    an der Session per Rollback verworfen.
+    """Überträgt Formularwerte in das ConfigSetting-Objekt und speichert sie.
 
     Args:
-        form: Flask-Form mit Daten, die übernommen werden sollen.
-        cfg: DB-Model, in dem die Werte gesetzt werden.
+        form: Flask-Form mit den zu speichernden Daten.
+        cfg: DB-Model, in dem gespeichert wird.
 
     Returns:
         Tuple (message, category, ConfigSetting oder None).
-        - "success": Werte erfolgreich in das Objekt übernommen
-        - "danger": Fehler beim Übernehmen der Werte
+        - "success": Konfiguration erfolgreich gespeichert
+        - "danger": Fehler beim Übernehmen oder Speichern
 
     Raises:
         Keine. Fehler werden geloggt und als Tuple zurückgegeben.
     """
-
     try:
         _apply_non_password_fields(form, cfg)
         _apply_password_fields(form, cfg)
+        state.db.session.commit()
 
     except RuntimeError as e:
-        # Teilweise gesetzte Felder verwerfen, bevor die Route etwas committet
         state.db.session.rollback()
         logger.error("Verschlüsselungsfehler bei der Konfiguration: %s", e)
         return ("Konfiguration konnte nicht gespeichert werden.", "danger", None)
 
+    except SQLAlchemyError as e:
+        state.db.session.rollback()
+        logger.error("DB-Fehler beim Speichern der Konfiguration: %s", e)
+        return ("Fehler beim Speichern der Konfiguration.", "danger", None)
+
     except Exception as e:
         state.db.session.rollback()
-        logger.exception("Unerwarteter Fehler beim Übernehmen der Konfiguration: %s", e)
+        logger.exception("Unerwarteter Fehler beim Speichern der Konfiguration: %s", e)
         return ("Unerwarteter Fehler beim Speichern der Konfiguration.", "danger", None)
 
     else:
-        logger.info("Konfigurationswerte übernommen, Commit folgt in der Route.")
-        return ("Konfiguration erfolgreich übernommen.", "success", cfg)
+        logger.info("Konfiguration gespeichert.")
+        return ("Konfiguration erfolgreich gespeichert.", "success", cfg)
 
 
 def _apply_non_password_fields(form: ConfigForm, cfg: ConfigSetting) -> None:
